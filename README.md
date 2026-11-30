@@ -54,7 +54,6 @@
 - **CRA-SBOM-Guard (EU Cyber Resilience Act Art. 14):** https://yannabadie.github.io/cra-sbom-guard/
 - **AccessiKit (EU EAA & French RGAA v5):** https://yannabadie.github.io/accessikit-eaa-rgaa/
 - **AIActKit 2026 (EU AI Act Art. 50):** https://yannabadie.github.io/ai-act-art50-guard/
-- **FacturKit 2027 (French Factur-X 1.09.2 & 159 PA):** https://yannabadie.github.io/facturkit-2027/
 
 ## License
 
