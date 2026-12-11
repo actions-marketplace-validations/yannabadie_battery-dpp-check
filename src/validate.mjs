@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * BatteryDPP-Check (v1.0.0)
+ * BatteryDPP-Check (v1.1.0)
  * Zero-dependency Node 20/22+ validator for EU Battery Passport JSON / JSON-LD files
  * under Regulation (EU) 2023/1542 Annex XIII (mandatory 18 February 2027) and GS1 Digital Link QR URIs.
  *
@@ -10,9 +10,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_API_BASE,
+  emitPrAnnotations,
+  renderMonetizationSummaryBlock,
+  requestCertifiedAudit,
+} from "./regtech-pro.mjs";
 
 export const TOOL_NAME = "battery-dpp-check";
-export const TOOL_VERSION = "1.0.0";
+export const TOOL_VERSION = "1.1.0";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -391,16 +397,22 @@ function parseConfig(argv, env) {
     reportOutput: env["INPUT_REPORT-OUTPUT"] || env.INPUT_REPORT_OUTPUT || "dpp-report.json",
     failOnError: (env["INPUT_FAIL-ON-ERROR"] || env.INPUT_FAIL_ON_ERROR || "true").toLowerCase() !== "false",
     maxDepth: Number.parseInt(env["INPUT_MAX-DEPTH"] || env.INPUT_MAX_DEPTH || "4", 10) || 4,
+    apiKey: env["INPUT_API-KEY"] || env.INPUT_API_KEY || "",
+    sarifOutput: env["INPUT_SARIF-OUTPUT"] || env.INPUT_SARIF_OUTPUT || "regtech-audit.sarif",
+    apiEndpoint: env["INPUT_API-ENDPOINT"] || env.INPUT_API_ENDPOINT || DEFAULT_API_BASE,
     quiet: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--target" && argv[i + 1]) cfg.target = argv[++i];
     else if (a === "--report" && argv[i + 1]) cfg.reportOutput = argv[++i];
+    else if (a === "--api-key" && argv[i + 1]) cfg.apiKey = argv[++i];
+    else if (a === "--sarif" && argv[i + 1]) cfg.sarifOutput = argv[++i];
+    else if (a === "--api-endpoint" && argv[i + 1]) cfg.apiEndpoint = argv[++i];
     else if (a === "--no-fail") cfg.failOnError = false;
     else if (a === "--quiet") cfg.quiet = true;
     else if (a === "--help" || a === "-h") {
-      console.log(`BatteryDPP-Check v${TOOL_VERSION} — EU Battery Passport (2023/1542) Validator\n\nUsage:\n  node src/validate.mjs [target] [--report dpp-report.json] [--no-fail]`);
+      console.log(`BatteryDPP-Check v${TOOL_VERSION} — EU Battery Passport (2023/1542) Validator\n\nUsage:\n  node src/validate.mjs [target] [--report dpp-report.json] [--no-fail] [--api-key <key>] [--sarif regtech-audit.sarif]`);
       process.exit(0);
     } else if (!a.startsWith("-")) {
       cfg.target = a;
@@ -409,7 +421,42 @@ function parseConfig(argv, env) {
   return cfg;
 }
 
-export function runValidation(cfg) {
+export function extractFindings(report) {
+  return (report.files || []).flatMap((f) =>
+    (f.errors || []).map((e) => ({
+      file: f.file,
+      line: 1,
+      ruleId: e.ruleId,
+      ref: e.ref || "Reg. (EU) 2023/1542 Annex XIII",
+      severity: "ERROR",
+      message: e.message,
+    }))
+  );
+}
+
+function writeGitHubIntegrationOutputs({ report, reportPath, markdown, auditSha256 = "", sarifPath = "" }) {
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown + "\n", "utf8");
+  }
+  if (process.env.GITHUB_OUTPUT) {
+    fs.appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      [
+        `report-path=${reportPath}`,
+        `files-validated=${report.summary.filesValidated}`,
+        `pass-count=${report.summary.passCount}`,
+        `fail-count=${report.summary.failCount}`,
+        `average-score=${report.summary.averageScore}`,
+        `status=${report.summary.status}`,
+        `audit-sha256=${auditSha256}`,
+        `sarif-path=${sarifPath}`,
+      ].join("\n") + "\n",
+      "utf8"
+    );
+  }
+}
+
+export function runValidation(cfg, options = {}) {
   const rootDir = path.resolve(cfg.target);
   const baseDir = fs.statSync(rootDir).isDirectory() ? rootDir : path.dirname(rootDir);
   const files = discoverPassportFiles(rootDir, cfg.maxDepth);
@@ -464,45 +511,83 @@ export function runValidation(cfg) {
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
 
-  const markdown = renderMarkdownSummary(report);
+  const findings = extractFindings(report);
+  const baseMarkdown = renderMarkdownSummary(report);
+  const markdown =
+    baseMarkdown +
+    "\n\n" +
+    renderMonetizationSummaryBlock({
+      actionSlug: TOOL_NAME,
+      findings,
+      certificate: null,
+      apiBase: cfg.apiEndpoint || DEFAULT_API_BASE,
+    });
 
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown + "\n", "utf8");
-  }
-  if (process.env.GITHUB_OUTPUT) {
-    fs.appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      [
-        `report-path=${reportPath}`,
-        `files-validated=${report.summary.filesValidated}`,
-        `pass-count=${report.summary.passCount}`,
-        `fail-count=${report.summary.failCount}`,
-        `average-score=${report.summary.averageScore}`,
-        `status=${report.summary.status}`,
-      ].join("\n") + "\n",
-      "utf8"
-    );
+  if (!options.deferGitHubOutputs) {
+    writeGitHubIntegrationOutputs({ report, reportPath, markdown });
   }
 
-  return { report, markdown };
+  return { report, markdown, baseMarkdown, findings, reportPath };
+}
+
+export async function runValidationWithCertification(cfg) {
+  const { report, baseMarkdown, findings, reportPath } = runValidation(cfg, {
+    deferGitHubOutputs: true,
+  });
+
+  const certification = await requestCertifiedAudit({
+    actionSlug: TOOL_NAME,
+    toolVersion: TOOL_VERSION,
+    report,
+    findings,
+    apiKey: cfg.apiKey,
+    apiBase: cfg.apiEndpoint || DEFAULT_API_BASE,
+    sarifOutput: cfg.sarifOutput || "regtech-audit.sarif",
+    outputDir: path.dirname(reportPath),
+    quiet: cfg.quiet,
+  });
+
+  emitPrAnnotations(TOOL_NAME, findings, certification.verified, {
+    apiBase: cfg.apiEndpoint || DEFAULT_API_BASE,
+    quiet: cfg.quiet,
+  });
+
+  const summaryBlock = renderMonetizationSummaryBlock({
+    actionSlug: TOOL_NAME,
+    findings,
+    certificate: certification.verified ? certification.certificate : null,
+    apiBase: cfg.apiEndpoint || DEFAULT_API_BASE,
+  });
+
+  const markdown = `${baseMarkdown}\n\n${summaryBlock}`;
+  writeGitHubIntegrationOutputs({
+    report,
+    reportPath,
+    markdown,
+    auditSha256: certification.auditSha256 || "",
+    sarifPath: certification.sarifPath || "",
+  });
+
+  return { report, markdown, findings, certification };
 }
 
 const isMain =
   process.argv[1] && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1]);
 
 if (isMain) {
-  try {
-    const cfg = parseConfig(process.argv.slice(2), process.env);
-    const { report, markdown } = runValidation(cfg);
-    if (!cfg.quiet) console.log(markdown);
-    if (cfg.failOnError && report.summary.failCount > 0) {
-      console.error(
-        `\n[BatteryDPP-Check] FAIL: ${report.summary.failCount} battery passport(s) failed EU Reg. 2023/1542 Annex XIII checks.`
-      );
-      process.exit(1);
-    }
-  } catch (err) {
-    console.error(`[BatteryDPP-Check] ERROR: ${err.message}`);
-    process.exit(2);
-  }
+  const cfg = parseConfig(process.argv.slice(2), process.env);
+  runValidationWithCertification(cfg)
+    .then(({ report, markdown }) => {
+      if (!cfg.quiet) console.log(markdown);
+      if (cfg.failOnError && report.summary.failCount > 0) {
+        console.error(
+          `\n[BatteryDPP-Check] FAIL: ${report.summary.failCount} battery passport(s) failed EU Reg. 2023/1542 Annex XIII checks.`
+        );
+        process.exit(1);
+      }
+    })
+    .catch((err) => {
+      console.error(`[BatteryDPP-Check] ERROR: ${err.message}`);
+      process.exit(2);
+    });
 }

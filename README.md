@@ -40,12 +40,33 @@
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: yannabadie/battery-dpp-check@v1.0.0
+- uses: yannabadie/battery-dpp-check@v1.1.0
   with:
     target: "passports"
     report-output: "dpp-report.json"
     fail-on-error: "true"
+    # Optional: unlock SHA-256 certified JSON + SARIF 2.1.0 + printable A4 HTML/PDF
+    # api-key: ${{ secrets.REGTECH_API_KEY }}
+    # sarif-output: "battery-dpp.sarif"
 ```
+
+---
+
+## Certified CI Audit Pack — 29 € One-Shot (500 CI Scans)
+
+The local GitHub Action, CLI, and browser validator remain **100% free and MIT open source (zero dependencies)**.
+
+When you need verifiable compliance evidence for OEM audits, market surveillance authorities, or EU Customs (Regulation (EU) 2023/1542 Annex XIII), add `api-key: ${{ secrets.REGTECH_API_KEY }}`:
+
+- **One-shot pack:** **29 €** for **500 CI/CD scans** usable across all **4 EU RegTech Actions** (`battery-dpp-check`, `accessikit-eaa-rgaa`, `ai-act-art50-guard`, `cra-sbom-guard`), valid **12 months**, **no subscription**.
+- **Included per scan:**
+  - Timestamped **SHA-256 + HMAC-SHA256 signed JSON certificate** (`battery-dpp-check-certified-audit.json` + `audit-sha256` output)
+  - Native **SARIF 2.1.0** export (`sarif-path` output, ready for GitHub Code Scanning)
+  - Printable **A4 HTML / PDF-ready audit report** (`battery-dpp-check-certified-audit.html`)
+  - Full inline PR annotations & shared key across all 4 EU RegTech Actions (plus live OSV.dev / OpenSSF deps.dev SPDX enrichment up to 10 packages/scan on `cra-sbom-guard`)
+  - Official **Stripe B2B invoice** with optional 9-digit **SIREN** & **EU VAT ID** (*TVA non applicable, art. 293 B du CGI*)
+
+**[Get Certified CI API Key (29 € / 500 scans) →](https://eu-public-intelligence-worker.eu-us-opendata-worker.workers.dev/v1/regtech/buy?action=battery-dpp-check&source=readme)**
 
 ---
 
@@ -54,7 +75,6 @@
 - **CRA-SBOM-Guard (EU Cyber Resilience Act Art. 14):** https://yannabadie.github.io/cra-sbom-guard/
 - **AccessiKit (EU EAA & French RGAA v5):** https://yannabadie.github.io/accessikit-eaa-rgaa/
 - **AIActKit 2026 (EU AI Act Art. 50):** https://yannabadie.github.io/ai-act-art50-guard/
-- **FacturKit 2027 (French Factur-X 1.09.2 & 159 PA):** https://yannabadie.github.io/facturkit-2027/
 
 ## License
 
